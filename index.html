@@ -19,25 +19,54 @@ const config = {
 let car, cursors;
 
 const TILE = 64;
-const COLORS = { R: 0x3a3a3a, B: 0x8b5e3c, G: 0x4f9a55, S: 0xc9a227 };
+const COLORS = {
+  R: 0x3a3a3a,  // road
+  L: 0x5a5a5a,  // parking lot (drivable)
+  B: 0x8b5e3c,  // houses/lots
+  G: 0x4f9a55,  // grass
+  S: 0xc9a227,  // shops
+  P: 0xd9534f   // Pelican Harry's
+};
+const SOLID = ['B', 'S', 'P'];
 
 const COLS = 24, ROWS = 36;
-const BELL_COLS = [11, 12];                       // Bell Road, 2 tiles wide
+const BELL_COLS = [11, 12];
 const CROSS = { 2: '131st St', 8: '135th St', 20: '143rd St', 32: '151st St' };
 
-const MAP = [];
+// base map
+const grid = [];
 for (let y = 0; y < ROWS; y++) {
-  let row = '';
+  const row = [];
   for (let x = 0; x < COLS; x++) {
-    if (BELL_COLS.includes(x) || CROSS[y]) row += 'R';              // roads
-    else if (y >= 21 && y <= 25 && x >= 13 && x <= 20) row += 'S';  // shops near 143rd & Bell
-    else if (x % 3 !== 0 && y % 3 !== 0) row += 'B';                // houses/lots
-    else row += 'G';                                                // grass
+    if (BELL_COLS.includes(x) || CROSS[y]) row.push('R');
+    else if (y >= 21 && y <= 25 && x >= 13 && x <= 20) row.push('S');
+    else if (x % 3 !== 0 && y % 3 !== 0) row.push('B');
+    else row.push('G');
   }
-  MAP.push(row);
+  grid.push(row);
 }
+
+function fill(x1, y1, x2, y2, t) {
+  for (let y = y1; y <= y2; y++)
+    for (let x = x1; x <= x2; x++) grid[y][x] = t;
+}
+
+// --- Strip mall (east of Bell, around 148th) ---
+fill(13, 26, 21, 30, 'L');   // parking lot, open to Bell Road
+fill(15, 26, 21, 27, 'S');   // row of storefronts
+fill(15, 26, 16, 27, 'P');   // Pelican Harry's
+fill(22, 26, 22, 31, 'R');   // Founders Crossing (guess)
+
+const MAP = grid.map(r => r.join(''));
 const WORLD_W = COLS * TILE;
 const WORLD_H = ROWS * TILE;
+
+// labels for buildings: tile x, y, width, height (in tiles), text
+const BUILDINGS = [
+  { x: 15, y: 26, w: 2, h: 2, text: "Pelican\nHarry's" },
+  { x: 17, y: 26, w: 2, h: 2, text: 'Unit 2' },
+  { x: 19, y: 26, w: 3, h: 2, text: 'Unit 3' }
+];
 
 function create() {
   this.physics.world.setBounds(0, 0, WORLD_W, WORLD_H);
@@ -48,15 +77,35 @@ function create() {
       const tile = this.add.rectangle(
         x * TILE + TILE / 2, y * TILE + TILE / 2, TILE, TILE, COLORS[t]
       ).setStrokeStyle(1, 0x000000, 0.15);
-      if (t === 'B' || t === 'S') solids.add(tile);   // buildings are solid, grass is drivable
+      if (SOLID.includes(t)) solids.add(tile);
     });
   });
 
-  // street name labels
+  const label = (x, y, text, size = 20, angle = 0) =>
+    this.add.text(x, y, text, {
+      fontSize: size + 'px', color: '#ffffff', align: 'center',
+      stroke: '#000000', strokeThickness: 3
+    }).setOrigin(0.5).setAngle(angle);
+
+  // cross streets: label on the left and right ends
   Object.entries(CROSS).forEach(([y, name]) => {
-    this.add.text(8, y * TILE + 20, name, { fontSize: '20px', color: '#ffffff' });
+    const cy = y * TILE + TILE / 2;
+    label(90, cy, name);
+    label(WORLD_W - 90, cy, name);
+    label(BELL_COLS[0] * TILE, cy - 0, name, 16); // near the Bell intersection
   });
-  this.add.text(BELL_COLS[0] * TILE + 8, 3 * TILE, 'BELL RD', { fontSize: '20px', color: '#ffffff' });
+
+  // Bell Road: repeat the label down its length
+  const bellX = (BELL_COLS[0] + 1) * TILE;
+  [5, 12, 16, 24, 29].forEach(row => label(bellX, row * TILE + TILE / 2, 'BELL RD', 22, 90));
+
+  // Founders Crossing (rotated to fit the narrow road)
+  label(22 * TILE + TILE / 2, 28.5 * TILE, 'Founders Crossing', 14, 90);
+
+  // building labels
+  BUILDINGS.forEach(b =>
+    label((b.x + b.w / 2) * TILE, (b.y + b.h / 2) * TILE, b.text, 16)
+  );
 
   // start on Bell Road, just south of 131st, facing south
   car = this.add.rectangle(12 * TILE, 4 * TILE + TILE / 2, 40, 20, 0xffcc00);
