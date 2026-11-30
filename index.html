@@ -19,9 +19,20 @@ const config = {
 let car, cursors;
 
 function create() {
+  // make the world bigger than the screen
+  this.physics.world.setBounds(0, 0, 3200, 2400);
+
+  // temporary grid so you can see movement
+  const grid = this.add.grid(1600, 1200, 3200, 2400, 100, 100, 0x2a2a3d, 1, 0x3d3d55);
+
   car = this.add.rectangle(400, 300, 40, 20, 0xffcc00);
   this.physics.add.existing(car);
   car.body.setCollideWorldBounds(true);
+
+  // camera follows the car and stops at the edges of the world
+  this.cameras.main.setBounds(0, 0, 3200, 2400);
+  this.cameras.main.startFollow(car, true, 0.1, 0.1);
+
   cursors = this.input.keyboard.createCursorKeys();
 }
 
