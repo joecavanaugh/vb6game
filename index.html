@@ -16,22 +16,24 @@ const config = {
   scene: { create, update }
 };
 
-let player, cursors;
+let car, cursors;
 
 function create() {
-  player = this.add.rectangle(400, 300, 40, 40, 0x44ccff);
-  this.physics.add.existing(player);
-  player.body.setCollideWorldBounds(true);
+  car = this.add.rectangle(400, 300, 40, 20, 0xffcc00);
+  this.physics.add.existing(car);
+  car.body.setCollideWorldBounds(true);
   cursors = this.input.keyboard.createCursorKeys();
 }
 
 function update() {
-  const speed = 250;
-  player.body.setVelocity(0);
-  if (cursors.left.isDown)  player.body.setVelocityX(-speed);
-  if (cursors.right.isDown) player.body.setVelocityX(speed);
-  if (cursors.up.isDown)    player.body.setVelocityY(-speed);
-  if (cursors.down.isDown)  player.body.setVelocityY(speed);
+  if (cursors.left.isDown)  car.rotation -= 0.05;
+  if (cursors.right.isDown) car.rotation += 0.05;
+
+  let speed = 0;
+  if (cursors.up.isDown)   speed = 250;
+  if (cursors.down.isDown) speed = -120;
+
+  this.physics.velocityFromRotation(car.rotation, speed, car.body.velocity);
 }
 
 new Phaser.Game(config);
