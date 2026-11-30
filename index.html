@@ -17,20 +17,46 @@ const config = {
 };
 
 let car, cursors;
+const TILE = 64;
+const COLORS = { R: 0x3a3a3a, B: 0x8b5e3c, P: 0x3f8f4a, W: 0x2f6fb3 };
+
+const MAP = [
+  'WWWWWWWWWWWWWWWWWWWW',
+  'RRRRRRRRRRRRRRRRRRRR',
+  'RBBBRBBBRBBBRBBBRBBR',
+  'RBBBRBBBRBBBRBBBRBBR',
+  'RRRRRRRRRRRRRRRRRRRR',
+  'RBBBRPPPRBBBRBBBRBBR',
+  'RBBBRPPPRBBBRBBBRBBR',
+  'RRRRRRRRRRRRRRRRRRRR',
+  'RBBBRBBBRBBBRBBBRBBR',
+  'RBBBRBBBRBBBRBBBRBBR',
+  'RRRRRRRRRRRRRRRRRRRR'
+];
+const WORLD_W = MAP[0].length * TILE;
+const WORLD_H = MAP.length * TILE;
 
 function create() {
-  // make the world bigger than the screen
-  this.physics.world.setBounds(0, 0, 3200, 2400);
+  this.physics.world.setBounds(0, 0, WORLD_W, WORLD_H);
 
-  // temporary grid so you can see movement
-  const grid = this.add.grid(1600, 1200, 3200, 2400, 100, 100, 0x2a2a3d, 1, 0x3d3d55);
+  // draw the map; buildings and water become solid
+  const solids = this.physics.add.staticGroup();
+  MAP.forEach((row, y) => {
+    [...row].forEach((t, x) => {
+      const tile = this.add.rectangle(
+        x * TILE + TILE / 2, y * TILE + TILE / 2, TILE, TILE, COLORS[t]
+      ).setStrokeStyle(1, 0x000000, 0.15);
+      if (t === 'B' || t === 'W') solids.add(tile);
+    });
+  });
 
-  car = this.add.rectangle(400, 300, 40, 20, 0xffcc00);
+  // car starts on a road tile
+  car = this.add.rectangle(160, 96, 40, 20, 0xffcc00);
   this.physics.add.existing(car);
   car.body.setCollideWorldBounds(true);
+  this.physics.add.collider(car, solids);
 
-  // camera follows the car and stops at the edges of the world
-  this.cameras.main.setBounds(0, 0, 3200, 2400);
+  this.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
   this.cameras.main.startFollow(car, true, 0.1, 0.1);
 
   cursors = this.input.keyboard.createCursorKeys();
