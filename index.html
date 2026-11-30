@@ -17,41 +17,50 @@ const config = {
 };
 
 let car, cursors;
-const TILE = 64;
-const COLORS = { R: 0x3a3a3a, B: 0x8b5e3c, P: 0x3f8f4a, W: 0x2f6fb3 };
 
-const MAP = [
-  'WWWWWWWWWWWWWWWWWWWW',
-  'RRRRRRRRRRRRRRRRRRRR',
-  'RBBBRBBBRBBBRBBBRBBR',
-  'RBBBRBBBRBBBRBBBRBBR',
-  'RRRRRRRRRRRRRRRRRRRR',
-  'RBBBRPPPRBBBRBBBRBBR',
-  'RBBBRPPPRBBBRBBBRBBR',
-  'RRRRRRRRRRRRRRRRRRRR',
-  'RBBBRBBBRBBBRBBBRBBR',
-  'RBBBRBBBRBBBRBBBRBBR',
-  'RRRRRRRRRRRRRRRRRRRR'
-];
-const WORLD_W = MAP[0].length * TILE;
-const WORLD_H = MAP.length * TILE;
+const TILE = 64;
+const COLORS = { R: 0x3a3a3a, B: 0x8b5e3c, G: 0x4f9a55, S: 0xc9a227 };
+
+const COLS = 24, ROWS = 36;
+const BELL_COLS = [11, 12];                       // Bell Road, 2 tiles wide
+const CROSS = { 2: '131st St', 8: '135th St', 20: '143rd St', 32: '151st St' };
+
+const MAP = [];
+for (let y = 0; y < ROWS; y++) {
+  let row = '';
+  for (let x = 0; x < COLS; x++) {
+    if (BELL_COLS.includes(x) || CROSS[y]) row += 'R';              // roads
+    else if (y >= 21 && y <= 25 && x >= 13 && x <= 20) row += 'S';  // shops near 143rd & Bell
+    else if (x % 3 !== 0 && y % 3 !== 0) row += 'B';                // houses/lots
+    else row += 'G';                                                // grass
+  }
+  MAP.push(row);
+}
+const WORLD_W = COLS * TILE;
+const WORLD_H = ROWS * TILE;
 
 function create() {
   this.physics.world.setBounds(0, 0, WORLD_W, WORLD_H);
 
-  // draw the map; buildings and water become solid
   const solids = this.physics.add.staticGroup();
   MAP.forEach((row, y) => {
     [...row].forEach((t, x) => {
       const tile = this.add.rectangle(
         x * TILE + TILE / 2, y * TILE + TILE / 2, TILE, TILE, COLORS[t]
       ).setStrokeStyle(1, 0x000000, 0.15);
-      if (t === 'B' || t === 'W') solids.add(tile);
+      if (t === 'B' || t === 'S') solids.add(tile);   // buildings are solid, grass is drivable
     });
   });
 
-  // car starts on a road tile
-  car = this.add.rectangle(160, 96, 40, 20, 0xffcc00);
+  // street name labels
+  Object.entries(CROSS).forEach(([y, name]) => {
+    this.add.text(8, y * TILE + 20, name, { fontSize: '20px', color: '#ffffff' });
+  });
+  this.add.text(BELL_COLS[0] * TILE + 8, 3 * TILE, 'BELL RD', { fontSize: '20px', color: '#ffffff' });
+
+  // start on Bell Road, just south of 131st, facing south
+  car = this.add.rectangle(12 * TILE, 4 * TILE + TILE / 2, 40, 20, 0xffcc00);
+  car.rotation = Math.PI / 2;
   this.physics.add.existing(car);
   car.body.setCollideWorldBounds(true);
   this.physics.add.collider(car, solids);
