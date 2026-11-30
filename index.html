@@ -81,6 +81,10 @@ const config = {
 
 let car, cursors;
 
+// full-map overlay state
+let mapKey, mapOpen = false, mapObjects = [], mapDot, mapYou;
+let mapScale = 1, mapOffX = 0, mapOffY = 0;
+
 function create() {
   this.physics.world.setBounds(0, 0, WORLD_W, WORLD_H);
 
@@ -140,9 +144,87 @@ function create() {
   this.cameras.main.startFollow(car, true, 0.1, 0.1);
 
   cursors = this.input.keyboard.createCursorKeys();
+
+  // M key + full-screen map
+  mapKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.M);
+  buildMapOverlay(this);
+
+  // small on-screen hint
+  this.add.text(10, 10, 'Press M for map', {
+    fontSize: '14px', color: '#ffffff', stroke: '#000000', strokeThickness: 3
+  }).setScrollFactor(0).setDepth(500);
+}
+
+function buildMapOverlay(scene) {
+  const W = scene.scale.width, H = scene.scale.height;
+  mapScale = Math.min((W - 80) / WORLD_W, (H - 80) / WORLD_H);
+  mapOffX = (W - WORLD_W * mapScale) / 2;
+  mapOffY = (H - WORLD_H * mapScale) / 2;
+
+  const add = o => { o.setScrollFactor(0).setDepth(1000).setVisible(false); mapObjects.push(o); return o; };
+  const mx = tx => mapOffX + tx * TILE * mapScale;
+  const my = ty => mapOffY + ty * TILE * mapScale;
+
+  // dark backdrop + every tile drawn small
+  const g = add(scene.add.graphics());
+  g.fillStyle(0x000000, 0.9).fillRect(0, 0, W, H);
+  MAP.forEach((row, y) => {
+    [...row].forEach((t, x) => {
+      g.fillStyle(COLORS[t], 1);
+      g.fillRect(mx(x), my(y), TILE * mapScale + 0.5, TILE * mapScale + 0.5);
+    });
+  });
+  g.lineStyle(2, 0xffffff, 0.8).strokeRect(mapOffX, mapOffY, WORLD_W * mapScale, WORLD_H * mapScale);
+
+  const mapText = (x, y, text, size, angle = 0) =>
+    add(scene.add.text(x, y, text, {
+      fontSize: size + 'px', color: '#ffffff', align: 'center',
+      stroke: '#000000', strokeThickness: 3
+    }).setOrigin(0.5).setAngle(angle));
+
+  mapText(W / 2, 22, 'MAP  (press M to close)', 18);
+
+  // cross street labels on the map
+  Object.entries(CROSS).forEach(([y, name]) =>
+    mapText(mx(COLS) - 40, my(Number(y)) + (TILE * mapScale) / 2 - 8, name, 11)
+  );
+
+  // Bell Road labels
+  const bellMidX = mx(BELL_COLS[0] + 1);
+  [5, 14, 26].forEach(row => mapText(bellMidX, my(row), 'BELL RD', 11, 90));
+
+  // building labels
+  BUILDINGS.forEach(b => {
+    if (b.text.indexOf('Pelican') === 0) {
+      mapText(mx(b.x + b.w / 2), my(b.y + b.h / 2), "Pelican Harry's", 10);
+    }
+  });
+
+  // "you are here" marker
+  mapDot = add(scene.add.circle(0, 0, 6, 0xff2222).setStrokeStyle(2, 0xffffff));
+  mapDot.setDepth(1001);
+  mapYou = mapText(0, 0, 'YOU', 11);
+  mapYou.setDepth(1001);
+}
+
+function toggleMap() {
+  mapOpen = !mapOpen;
+  mapObjects.forEach(o => o.setVisible(mapOpen));
 }
 
 function update() {
+  if (Phaser.Input.Keyboard.JustDown(mapKey)) toggleMap();
+
+  // while the map is open, stop the car and keep the marker on the player
+  if (mapOpen) {
+    car.body.setVelocity(0);
+    const px = mapOffX + car.x * mapScale;
+    const py = mapOffY + car.y * mapScale;
+    mapDot.setPosition(px, py);
+    mapYou.setPosition(px + 20, py - 12);
+    return;
+  }
+
   if (cursors.left.isDown)  car.rotation -= 0.05;
   if (cursors.right.isDown) car.rotation += 0.05;
 
