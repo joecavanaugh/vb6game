@@ -13,7 +13,8 @@
 </head>
 <body>
 <script>
-const W = 800, H = 450, GROUND = 400, LIVES = 3;
+const W = 800, H = 450, GROUND = 400;
+const TEAM_LIVES = 3;   // lives each TEAM shares; every KO costs the team one life
 
 // ---------- HEROES (edit to tweak balance / add heroes) ----------
 // ability: dash (slide, brief invulnerability), shield (blocks damage), burst (rapid fire), slash (dash + big wave)
@@ -32,10 +33,29 @@ const HEROES = [
     ability: 'slash', abilityName: 'Dash Slash', cd: 5000, desc: 'Short-range saber waves. Dash slash!' }
 ];
 
-// P1 = WASD + F/G.  P2 = arrows + J/K.  (In CPU mode the human can use either set.)
+// P1 = WASD + F/G.  P2 = arrows + J/K.  (In "You + CPU" mode the human can use either set.)
 const S1 = { left: ['A'], right: ['D'], jump: ['W'], shoot: ['F'], ability: ['G'] };
 const S2 = { left: ['LEFT'], right: ['RIGHT'], jump: ['UP'], shoot: ['J'], ability: ['K'] };
 const merge = (a, b) => Object.fromEntries(Object.keys(a).map(k => [k, a[k].concat(b[k])]));
+
+const TEAM_NAMES = ['BLUE TEAM', 'RED TEAM'];
+const TEAM_COLORS = ['#7fb5ff', '#ff8080'];
+
+// Slots: [team 1 fighter A, team 1 fighter B, team 2 fighter A, team 2 fighter B]
+const MODES = {
+  cpu:  { label: '1. You + CPU teammate vs 2 CPUs',
+          prompts: ['Your hero', 'Your CPU teammate', 'Enemy CPU #1', 'Enemy CPU #2'],
+          ctrls: [merge(S1, S2), null, null, null], humans: ['P1', null, null, null],
+          help: 'Move: WASD/Arrows   Shoot: F/J   Ability: G/K   R: rematch   Esc: menu' },
+  vs:   { label: '2. Versus: P1 vs P2 (each with a CPU teammate)',
+          prompts: ['Player 1: your hero', "Player 1's CPU teammate", 'Player 2: your hero', "Player 2's CPU teammate"],
+          ctrls: [S1, null, S2, null], humans: ['P1', null, 'P2', null],
+          help: 'P1: WASD, F, G    P2: Arrows, J, K    R: rematch   Esc: menu' },
+  coop: { label: '3. Co-op: P1 + P2 vs 2 CPUs',
+          prompts: ['Player 1: your hero', 'Player 2: your hero', 'Enemy CPU #1', 'Enemy CPU #2'],
+          ctrls: [S1, S2, null, null], humans: ['P1', 'P2', null, null],
+          help: 'P1: WASD, F, G    P2: Arrows, J, K    R: rematch   Esc: menu' }
+};
 
 function makeTextures(s) {
   if (s.textures.exists('player')) return;
@@ -47,13 +67,13 @@ function makeTextures(s) {
   g.generateTexture('bullet', 8, 4); g.destroy();
 }
 
-// ---------- MENU: mode -> P1 hero -> P2 / CPU hero ----------
+// ---------- MENU: mode -> pick 4 heroes ----------
 class Select extends Phaser.Scene {
   constructor() { super('Select'); }
   create() {
     makeTextures(this);
     this.cameras.main.setBackgroundColor('#0e1424');
-    this.cfg = { mode: 'cpu', p1: 0 };
+    this.cfg = { mode: 'cpu', picks: [] };
     this.objs = [];
     this.pick = null;
     this.input.keyboard.on('keydown', e => { const n = parseInt(e.key, 10); if (n >= 1 && this.pick) this.pick(n - 1); });
@@ -73,21 +93,22 @@ class Select extends Phaser.Scene {
   }
   showMode() {
     this.clear();
-    this.txt(W / 2, 60, 'BLASTER HEROES', 38, '#77ddff');
-    this.txt(W / 2, 105, 'First to lose 3 lives loses the match', 16);
-    [['1. Player vs CPU', 'cpu'], ['2. Two Players (same keyboard)', '2p']].forEach(([label, mode], i) => {
-      const y = 200 + i * 90;
-      this.card(W / 2, y, 420, 64, 0x77ddff, () => this.chooseMode(mode));
-      this.txt(W / 2, y, label, 20);
+    this.txt(W / 2, 55, 'BLASTER HEROES', 38, '#77ddff');
+    this.txt(W / 2, 98, '2v2 - your team shares ' + TEAM_LIVES + ' lives. Lose them all and you lose!', 14);
+    const keys = Object.keys(MODES);
+    keys.forEach((k, i) => {
+      const y = 175 + i * 80;
+      this.card(W / 2, y, 540, 58, 0x77ddff, () => this.chooseMode(k));
+      this.txt(W / 2, y, MODES[k].label, 17);
     });
-    this.txt(W / 2, 400, 'P1: WASD move/jump, F shoot, G ability    P2: Arrows, J shoot, K ability', 12, '#99aacc');
-    this.pick = i => { if (i <= 1) this.chooseMode(i === 0 ? 'cpu' : '2p'); };
+    this.txt(W / 2, 420, 'P1: WASD move/jump, F shoot, G ability    P2: Arrows, J shoot, K ability', 12, '#99aacc');
+    this.pick = i => { if (keys[i]) this.chooseMode(keys[i]); };
   }
-  chooseMode(mode) { this.cfg.mode = mode; this.showHero(1); }
+  chooseMode(mode) { this.cfg.mode = mode; this.cfg.picks = []; this.showHero(0); }
   showHero(n) {
     this.clear();
-    const cpu = this.cfg.mode === 'cpu';
-    this.txt(W / 2, 45, n === 1 ? 'PLAYER 1: choose your hero' : (cpu ? 'Choose your CPU opponent' : 'PLAYER 2: choose your hero'), 24, '#77ddff');
+    const m = MODES[this.cfg.mode];
+    this.txt(W / 2, 45, m.prompts[n] + '  (' + (n + 1) + '/4)', 24, n < 2 ? TEAM_COLORS[0] : TEAM_COLORS[1]);
     this.txt(W / 2, 80, 'Click a card or press 1-4', 14, '#99aacc');
     HEROES.forEach((h, i) => {
       const x = 110 + i * 193, y = 250;
@@ -99,8 +120,9 @@ class Select extends Phaser.Scene {
     this.pick = i => { if (i <= 3) this.choose(n, i); };
   }
   choose(n, i) {
-    if (n === 1) { this.cfg.p1 = i; this.showHero(2); }
-    else this.scene.start('Match', { mode: this.cfg.mode, p1: this.cfg.p1, p2: i });
+    this.cfg.picks[n] = i;
+    if (n < 3) this.showHero(n + 1);
+    else this.scene.start('Match', { mode: this.cfg.mode, picks: this.cfg.picks.slice() });
   }
 }
 
@@ -111,6 +133,7 @@ class Match extends Phaser.Scene {
 
   create() {
     this.over = false;
+    this.lives = [TEAM_LIVES, TEAM_LIVES];
     this.cameras.main.setBackgroundColor('#1b2a49');
     this.physics.world.setBounds(0, 0, W, H);
     for (let i = 0; i < 14; i++) {
@@ -125,11 +148,8 @@ class Match extends Phaser.Scene {
     this.kc = {};
     this.fighters = this.physics.add.group();
     this.bullets = this.physics.add.group({ allowGravity: false });
-    const cpu = this.cfg.mode === 'cpu';
-    this.f = [
-      this.mk(0, this.cfg.p1, 100, cpu ? merge(S1, S2) : S1, false),
-      this.mk(1, this.cfg.p2, 700, S2, cpu)
-    ];
+    const m = MODES[this.cfg.mode], xs = [80, 160, 720, 640];
+    this.f = [0, 1, 2, 3].map(i => this.mk(i, this.cfg.picks[i], xs[i], m.ctrls[i], m.humans[i]));
     this.physics.add.collider(this.fighters, this.platforms);
     this.physics.add.collider(this.bullets, this.platforms, b => b.destroy());
     this.physics.add.overlap(this.bullets, this.fighters, (b, f) => this.hitFighter(f, b));
@@ -138,24 +158,25 @@ class Match extends Phaser.Scene {
     this.input.keyboard.on('keydown-ESC', () => this.scene.start('Select'));
 
     this.hud = this.add.graphics().setDepth(20);
-    const ts = { fontFamily: 'monospace', fontSize: '13px', color: '#ffffff' };
+    const ts = { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff' };
     this.f.forEach(f => {
-      const label = (f.ai ? 'CPU ' : 'P' + (f.pid + 1) + ' ') + f.hero.name;
-      this.add.text(f.pid ? W - 12 : 12, 6, label, ts).setOrigin(f.pid ? 1 : 0, 0).setDepth(20);
+      const row = f.pid % 2, x = f.team ? W - 160 : 10;
+      this.add.text(x, 6 + row * 40, (f.human || 'CPU') + ' ' + f.hero.name, { ...ts, color: TEAM_COLORS[f.team] }).setDepth(20);
     });
-    this.add.text(W / 2, H - 14, cpu ? 'Move: WASD/Arrows   Shoot: F/J   Ability: G/K   R: rematch   Esc: menu'
-      : 'P1: WASD, F, G    P2: Arrows, J, K    R: rematch   Esc: menu', { ...ts, fontSize: '11px', color: '#aabbdd' }).setOrigin(0.5).setDepth(20);
-    this.msg = this.add.text(W / 2, H / 2 - 40, '', { fontFamily: 'monospace', fontSize: '30px', color: '#ffffff', align: 'center' })
+    this.add.text(W / 2, 6, 'TEAM LIVES', { ...ts, fontSize: '10px', color: '#aabbdd' }).setOrigin(0.5, 0).setDepth(20);
+    this.add.text(W / 2, H - 14, m.help, { ...ts, color: '#aabbdd' }).setOrigin(0.5).setDepth(20);
+    this.msg = this.add.text(W / 2, H / 2 - 40, '', { fontFamily: 'monospace', fontSize: '28px', color: '#ffffff', align: 'center' })
       .setOrigin(0.5).setDepth(30);
   }
 
-  mk(pid, heroIdx, x, ctrl, ai) {
-    const h = HEROES[heroIdx];
+  mk(pid, heroIdx, x, ctrl, human) {
+    const h = HEROES[heroIdx], team = pid < 2 ? 0 : 1;
     const f = this.fighters.create(x, 360, 'player').setTint(h.color);
     f.setCollideWorldBounds(true);
-    Object.assign(f, { pid, hero: h, hp: h.hp, lives: LIVES, facing: pid ? -1 : 1, nextShot: 0, abilityReady: 0,
-      dashUntil: 0, shieldUntil: 0, burstUntil: 0, invulnUntil: 0, stunUntil: 0, dead: false, spawnX: x, ctrl, ai });
-    f.tag = this.add.text(0, 0, f.ai ? 'CPU' : 'P' + (pid + 1), { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff' }).setOrigin(0.5, 1);
+    Object.assign(f, { pid, team, hero: h, hp: h.hp, facing: team ? -1 : 1, nextShot: 0, abilityReady: 0,
+      dashUntil: 0, shieldUntil: 0, burstUntil: 0, invulnUntil: 0, stunUntil: 0, dead: false,
+      spawnX: x, ctrl, ai: !ctrl, human });
+    f.tag = this.add.text(0, 0, human || 'CPU', { fontFamily: 'monospace', fontSize: '11px', color: TEAM_COLORS[team] }).setOrigin(0.5, 1);
     f.shieldFx = this.add.circle(0, 0, 28, 0x66ddff, 0.35).setStrokeStyle(2, 0xffffff).setVisible(false);
     return f;
   }
@@ -169,8 +190,10 @@ class Match extends Phaser.Scene {
   }
 
   aiInput(f, time) {
-    const o = this.f[1 - f.pid], h = f.hero, inp = { left: false, right: false, jump: false, shoot: false, ability: false };
-    if (o.dead) return inp;
+    const h = f.hero, inp = { left: false, right: false, jump: false, shoot: false, ability: false };
+    const foes = this.f.filter(o => o.team !== f.team && !o.dead);
+    if (!foes.length) return inp;
+    const o = foes.reduce((a, b) => Math.abs(b.x - f.x) < Math.abs(a.x - f.x) ? b : a);
     const dx = o.x - f.x, dist = Math.abs(dx), dir = Math.sign(dx) || 1;
     const range = h.life * h.bulletSpeed / 1000, pref = Math.min(250, range * 0.6);
     if (time >= f.dashUntil) f.facing = dir;
@@ -207,7 +230,7 @@ class Match extends Phaser.Scene {
   }
 
   hitFighter(f, b) {
-    if (!b.active || b.owner === f || f.dead || this.over) return;
+    if (!b.active || b.owner.team === f.team || f.dead || this.over) return;   // no friendly fire
     const dir = b.dir, dmg = b.dmg;
     b.destroy();
     const now = this.time.now;
@@ -221,12 +244,13 @@ class Match extends Phaser.Scene {
   }
 
   ko(f) {
-    f.dead = true; f.hp = 0; f.lives--;
+    f.dead = true; f.hp = 0; this.lives[f.team]--;
     f.disableBody(true, true);
-    if (f.lives <= 0) {
-      const w = this.f[1 - f.pid];
+    if (this.lives[f.team] <= 0) {
+      const t = 1 - f.team;
+      const names = this.f.filter(o => o.team === t).map(o => (o.human || 'CPU') + ' ' + o.hero.name).join(' + ');
       this.over = true;
-      this.msg.setText((w.ai ? 'CPU' : 'PLAYER ' + (w.pid + 1)) + ' (' + w.hero.name + ')\nWINS THE MATCH!\n\nR: rematch   Esc: hero select');
+      this.msg.setText(TEAM_NAMES[t] + ' WINS!\n' + names + '\n\nR: rematch   Esc: menu').setColor(TEAM_COLORS[t]);
     } else {
       this.time.delayedCall(1200, () => {
         if (this.over) return;
@@ -265,15 +289,16 @@ class Match extends Phaser.Scene {
     this.f.forEach(f => this.step(f, time));
     const g = this.hud; g.clear();
     this.f.forEach(f => {
-      const left = f.pid === 0, x = left ? 12 : W - 212, h = f.hero;
-      g.fillStyle(0x000000, 0.6).fillRect(x - 2, 24, 204, 18);
-      g.fillStyle(0x44dd66).fillRect(x, 26, 200 * Math.max(0, f.hp) / h.hp, 14);
+      const row = f.pid % 2, x = f.team ? W - 160 : 10, y = 20 + row * 40, h = f.hero;
+      g.fillStyle(0x000000, 0.6).fillRect(x - 1, y - 1, 152, 14);
+      g.fillStyle(0x44dd66).fillRect(x, y, 150 * Math.max(0, f.hp) / h.hp, 12);
       const frac = Math.min(1, 1 - Math.max(0, f.abilityReady - time) / h.cd);
-      g.fillStyle(0x000000, 0.6).fillRect(x - 2, 44, 204, 12);
-      g.fillStyle(frac >= 1 ? 0x66ddff : 0x557799).fillRect(x, 46, 200 * frac, 8);
-      for (let i = 0; i < LIVES; i++)
-        g.fillStyle(i < f.lives ? 0xff4466 : 0x333344).fillCircle(left ? x + 8 + i * 18 : x + 192 - i * 18, 72, 6);
+      g.fillStyle(0x000000, 0.6).fillRect(x - 1, y + 14, 152, 8);
+      g.fillStyle(frac >= 1 ? 0x66ddff : 0x557799).fillRect(x, y + 15, 150 * frac, 6);
     });
+    for (let t = 0; t < 2; t++)
+      for (let i = 0; i < TEAM_LIVES; i++)
+        g.fillStyle(i < this.lives[t] ? 0xff4466 : 0x333344).fillCircle((t ? W / 2 + 16 : W / 2 - 16) + (t ? 1 : -1) * i * 16, 30, 6);
   }
 }
 
