@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blaster Heroes (fan prototype)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  body { display: flex; justify-content: center; align-items: center; }
+  canvas { display: block; }
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/phaser/3.80.1/phaser.min.js"></script>
+</head>
+<body>
+<script>
+const W = 800, H = 450, WORLD = 4000, GROUND = 400;
+
+// ---------- HERO DEFINITIONS (edit these to tweak balance / add heroes) ----------
+// ability: dash (slide, brief invulnerability), shield (blocks damage), burst (rapid fire), slash (dash + big wave)
+const HEROES = [
+  { name: 'Mega Man', color: 0x2a7fff, hp: 100, speed: 170, jump: -430, fireRate: 260, dmg: 10,
+    bulletSpeed: 430, bulletColor: 0xffee55, life: 1200, scale: 1,
+    ability: 'dash', abilityName: 'Slide Dash', cd: 2500, desc: 'Balanced. Slide dash dodges damage.' },
+  { name: 'Proto Man', color: 0xdd3333, hp: 80, speed: 200, jump: -450, fireRate: 380, dmg: 18,
+    bulletSpeed: 480, bulletColor: 0xffaa33, life: 1200, scale: 1,
+    ability: 'shield', abilityName: 'Shield', cd: 6000, desc: 'Fast and hits hard. Shield blocks damage.' },
+  { name: 'Bass', color: 0x6a5acd, hp: 90, speed: 160, jump: -420, fireRate: 120, dmg: 5,
+    bulletSpeed: 460, bulletColor: 0xff77ff, life: 1100, scale: 1,
+    ability: 'burst', abilityName: 'Rapid Burst', cd: 7000, desc: 'Rapid fire. Burst triples fire rate.' },
+  { name: 'Zero', color: 0xffdd55, hp: 110, speed: 190, jump: -440, fireRate: 380, dmg: 20,
+    bulletSpeed: 520, bulletColor: 0x66ffee, life: 170, scale: 3,
+    ability: 'slash', abilityName: 'Dash Slash', cd: 5000, desc: 'Short-range saber waves. Dash slash!' }
+];
+
+function makeTextures(s) {
+  if (s.textures.exists('player')) return;
+  const g = s.make.graphics({ x: 0, y: 0, add: false });
+  g.fillStyle(0xffffff).fillRect(0, 0, 24, 32);
+  g.fillStyle(0x000000).fillRect(12, 6, 10, 8);
+  g.generateTexture('player', 24, 32); g.clear();
+
+  g.fillStyle(0xffffff).fillRect(0, 0, 8, 4);
+  g.generateTexture('bullet', 8, 4); g.clear();
+
+  g.fillStyle(0xffffff).fillRect(0, 0, 8, 8);
+  g.generateTexture('ebullet', 8, 8); g.clear();
+
+  g.fillStyle(0xffffff).fillRect(0, 8, 24, 12).fillRect(4, 0, 16, 8);
+  g.fillStyle(0x000000).fillRect(14, 10, 6, 4);
+  g.generateTexture('met', 24, 20); g.clear();
+
+  g.fillStyle(0xffffff).fillRect(0, 0, 26, 34);
+  g.fillStyle(0x000000).fillRect(2, 6, 12, 6);
+  g.generateTexture('joe', 26, 34); g.clear();
+
+  g.fillStyle(0xffffff).fillRect(0, 0, 64, 64);
+  g.fillStyle(0x000000).fillRect(34, 14, 22, 10);
+  g.generateTexture('boss', 64, 64); g.destroy();
+}
+
+// ---------- HERO SELECT ----------
+class Select extends Phaser.Scene {
+  constructor() { super('Select'); }
+  create() {
+    makeTextures(this);
+    this.cameras.main.setBackgroundColor('#0e1424');
+    const t = { fontFamily: 'monospace', color: '#ffffff' };
+    this.add.text(W / 2, 40, 'BLASTER HEROES', { ...t, fontSize: '36px', color: '#77ddff' }).setOrigin(0.5);
+    this.add.text(W / 2, 80, 'Choose your hero (click a card or press 1-4)', { ...t, fontSize: '16px' }).setOrigin(0.5);
+    const keys = ['ONE', 'TWO', 'THREE', 'FOUR'];
+    HEROES.forEach((h, i) => {
+      const x = 110 + i * 193, y = 250;
+      const card = this.add.rectangle(x, y, 175, 240, 0x1a2233).setStrokeStyle(3, h.color)
+        .setInteractive({ useHandCursor: true });
+      this.add.image(x, y - 70, 'player').setTint(h.color).setScale(1.6);
+      this.add.text(x, y - 20, (i + 1) + '. ' + h.name, { ...t, fontSize: '16px' }).setOrigin(0.5);
+      this.add.text(x, y + 5, 'HP ' + h.hp + '\nAbility: ' + h.abilityName + '\n\n' + h.desc,
+        { ...t, fontSize: '12px', wordWrap: { width: 155 }, align: 'center' }).setOrigin(0.5, 0);
+      card.on('pointerover', () => card.setFillStyle(0x27324d));
+      card.on('pointerout', () => card.setFillStyle(0x1a2233));
+      card.on('pointerdown', () => this.begin(i));
+      this.input.keyboard.on('keydown-' + keys[i], () => this.begin(i));
+    });
+    this.add.text(W / 2, 410, 'Move: Arrows/WASD   Jump: Up/W/Space   Shoot: J/Z   Ability: K/X   Restart: R   Hero select: Esc',
+      { ...t, fontSize: '12px', color: '#99aacc' }).setOrigin(0.5);
+  }
+  begin(i) { this.scene.start('Game', { hero: i }); }
+}
+
+// ---------- GAME ----------
+class Game extends Phaser.Scene {
+  constructor() { super('Game'); }
+  init(data) { this.heroIndex = data.hero || 0; }
+
+  create() {
+    const hero = this.hero = HEROES[this.heroIndex];
+    this.won = false;
+    this.physics.world.setBounds(0, 0, WORLD, H);
+    this.cameras.main.setBounds(0, 0, WORLD, H).setBackgroundColor('#1b2a49');
+
+    // background skyline (parallax)
+    for (let i = 0; i < 60; i++) {
+      const bh = 60 + Math.random() * 160;
+      this.add.rectangle(i * 70, GROUND - bh / 2, 50, bh, 0x24365e).setScrollFactor(0.5).setDepth(-5);
+    }
+
+    // ground + platforms
+    this.platforms = this.physics.add.staticGroup();
+    const addPlat = (cx, cy, w, h, color) => {
+      const r = this.add.rectangle(cx, cy, w, h, color);
+      this.physics.add.existing(r, true);
+      this.platforms.add(r);
+    };
+    addPlat(WORLD / 2, GROUND + 25, WORLD, 50, 0x3a4a3a);
+    [[500,320,120],[1000,300,140],[1400,330,100],[1800,290,160],[2300,320,120],[2700,300,140],[3100,320,120]]
+      .forEach(([x, y, w]) => addPlat(x, y, w, 16, 0x4aa66a));
+
+    // player
+    const p = this.player = this.physics.add.sprite(100, 300, 'player').setTint(hero.color);
+    p.setCollideWorldBounds(true);
+    p.hp = hero.hp; p.facing = 1; p.dead = false;
+    p.nextShot = 0; p.abilityReady = 0; p.dashUntil = 0; p.shieldUntil = 0; p.burstUntil = 0; p.invulnUntil = 0;
+    this.nameTag = this.add.text(0, 0, hero.name, { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff' }).setOrigin(0.5, 1);
+    this.shieldFx = this.add.circle(0, 0, 28, 0x66ddff, 0.35).setStrokeStyle(2, 0xffffff).setVisible(false);
+    this.cameras.main.startFollow(p, true, 0.1, 0.1);
+
+    // groups
+    this.bullets = this.physics.add.group({ allowGravity: false });
+    this.ebullets = this.physics.add.group({ allowGravity: false });
+    this.enemies = this.physics.add.group();
+
+    // enemies: Met (hides under its hat), Sniper Joe (shoots), Guts Man (boss)
+    [600, 900, 1300, 1700, 2100, 2500, 2900].forEach(x => this.spawnEnemy('met', x, 360));
+    [800, 1500, 2000, 2400, 2800, 3200].forEach(x => this.spawnEnemy('joe', x, 360));
+    this.boss = this.spawnEnemy('boss', 3700, 340);
+
+    // collisions
+    this.physics.add.collider(p, this.platforms);
+    this.physics.add.collider(this.enemies, this.platforms);
+    this.physics.add.collider(this.bullets, this.platforms, b => b.destroy());
+    this.physics.add.collider(this.ebullets, this.platforms, b => b.destroy());
+    this.physics.add.overlap(this.bullets, this.enemies, (b, e) => this.hitEnemy(e, b));
+    this.physics.add.overlap(p, this.enemies, (pl, e) => this.hurt(e.touch));
+    this.physics.add.overlap(p, this.ebullets, (pl, b) => { b.destroy(); this.hurt(10); });
+
+    // input
+    const K = Phaser.Input.Keyboard.KeyCodes;
+    this.keys = this.input.keyboard.addKeys({
+      left: K.LEFT, right: K.RIGHT, up: K.UP, a: K.A, d: K.D, w: K.W, space: K.SPACE,
+      j: K.J, z: K.Z, k: K.K, x: K.X
+    });
+    this.input.keyboard.on('keydown-R', () => this.scene.restart({ hero: this.heroIndex }));
+    this.input.keyboard.on('keydown-ESC', () => this.scene.start('Select'));
+
+    // HUD
+    this.hud = this.add.graphics().setScrollFactor(0).setDepth(20);
+    const ts = { fontFamily: 'monospace', fontSize: '12px', color: '#ffffff' };
+    this.add.text(12, 52, hero.name + '  |  [K/X] ' + hero.abilityName, ts).setScrollFactor(0).setDepth(20);
+    this.msg = this.add.text(W / 2, H / 2 - 30, '', { fontFamily: 'monospace', fontSize: '28px', color: '#ffffff', align: 'center' })
+      .setOrigin(0.5).setScrollFactor(0).setDepth(30);
+    this.bossLabel = this.add.text(W - 12, 10, 'GUTS MAN', { ...ts, color: '#ffbb77' })
+      .setOrigin(1, 0).setScrollFactor(0).setDepth(20).setVisible(false);
+  }
+
+  spawnEnemy(kind, x, y) {
+    const e = this.enemies.create(x, y, kind);
+    e.kind = kind; e.setCollideWorldBounds(true);
+    if (kind === 'met') { e.hp = 20; e.touch = 10; e.setTint(0xffc800); e.hiding = false; e.phaseAt = 0; }
+    if (kind === 'joe') { e.hp = 40; e.touch = 10; e.setTint(0x4a8a4a); e.nextShot = 0; }
+    if (kind === 'boss') { e.hp = e.maxHp = 300; e.touch = 20; e.setTint(0xb35a1f); e.nextJump = 0; }
+    return e;
+  }
+
+  shoot(time) {
+    const p = this.player, h = this.hero;
+    const rate = time < p.burstUntil ? h.fireRate / 3 : h.fireRate;
+    p.nextShot = time + rate;
+    this.fireBullet(h.dmg, h.scale, h.life);
+  }
+
+  fireBullet(dmg, scale, life) {
+    const p = this.player, h = this.hero;
+    const b = this.bullets.create(p.x + p.facing * 18, p.y - 2, 'bullet');
+    b.setTint(h.bulletColor).setScale(scale).setFlipX(p.facing < 0);
+    b.body.allowGravity = false;
+    b.setVelocityX(p.facing * h.bulletSpeed);
+    b.dmg = dmg;
+    this.time.delayedCall(life, () => { if (b.active) b.destroy(); });
+  }
+
+  useAbility(time) {
+    const p = this.player, h = this.hero;
+    p.abilityReady = time + h.cd;
+    if (h.ability === 'dash') p.dashUntil = time + 260;
+    if (h.ability === 'shield') p.shieldUntil = time + 2000;
+    if (h.ability === 'burst') p.burstUntil = time + 2000;
+    if (h.ability === 'slash') { p.dashUntil = time + 260; this.fireBullet(45, 4, 220); }
+  }
+
+  enemyShoot(e, dir) {
+    const b = this.ebullets.create(e.x + dir * 16, e.y - 4, 'ebullet');
+    b.setTint(0xff4444);
+    b.body.allowGravity = false;
+    b.setVelocityX(dir * 220);
+    this.time.delayedCall(2500, () => { if (b.active) b.destroy(); });
+  }
+
+  hitEnemy(e, b) {
+    if (!e.active || !b.active) return;
+    if (e.hiding) { b.destroy(); return; }   // Mets are immune while under their hat
+    e.hp -= b.dmg;
+    b.destroy();
+    e.setAlpha(0.4);
+    this.time.delayedCall(70, () => { if (e.active) e.setAlpha(1); });
+    if (e.hp <= 0) {
+      const wasBoss = e === this.boss;
+      e.destroy();
+      if (wasBoss) this.win();
+    }
+  }
+
+  hurt(amount) {
+    const p = this.player, now = this.time.now;
+    if (p.dead || this.won) return;
+    if (now < p.invulnUntil || now < p.shieldUntil || now < p.dashUntil) return;
+    p.hp -= amount;
+    p.invulnUntil = now + 800;
+    p.setVelocity(-p.facing * 150, -200);
+    if (p.hp <= 0) {
+      p.hp = 0; p.dead = true;
+      p.setVelocity(0, 0); p.body.allowGravity = false; p.setAlpha(0.3);
+      this.msg.setText('DEFEATED\nPress R to retry  |  Esc for hero select');
+    }
+  }
+
+  win() {
+    this.won = true;
+    this.msg.setText('STAGE CLEAR!\nPress R to replay  |  Esc for hero select');
+  }
+
+  update(time) {
+    const p = this.player, k = this.keys, h = this.hero;
+    this.nameTag.setPosition(p.x, p.y - 22);
+    this.shieldFx.setPosition(p.x, p.y).setVisible(time < p.shieldUntil && !p.dead);
+    this.drawHud(time);
+    if (p.dead) return;
+
+    // movement
+    const left = k.left.isDown || k.a.isDown, right = k.right.isDown || k.d.isDown;
+    if (time < p.dashUntil) {
+      p.setVelocityX(p.facing * 430);
+    } else if (time > p.invulnUntil - 600) {   // brief knockback lockout
+      if (left) { p.setVelocityX(-h.speed); p.facing = -1; }
+      else if (right) { p.setVelocityX(h.speed); p.facing = 1; }
+      else p.setVelocityX(0);
+    }
+    p.setFlipX(p.facing < 0);
+    if ((k.up.isDown || k.w.isDown || k.space.isDown) && p.body.blocked.down) p.setVelocityY(h.jump);
+
+    // blink while invulnerable
+    p.setAlpha(time < p.invulnUntil && time >= p.dashUntil ? (Math.floor(time / 80) % 2 ? 0.35 : 1) : 1);
+
+    // fire + ability
+    if ((k.j.isDown || k.z.isDown) && time > p.nextShot) this.shoot(time);
+    if ((Phaser.Input.Keyboard.JustDown(k.k) || Phaser.Input.Keyboard.JustDown(k.x)) && time > p.abilityReady) this.useAbility(time);
+
+    // enemy AI
+    this.enemies.getChildren().forEach(e => {
+      if (!e.active) return;
+      const dx = p.x - e.x, dist = Math.abs(dx), dir = Math.sign(dx) || 1;
+      if (e.kind === 'met') {
+        if (time > e.phaseAt) {
+          e.hiding = !e.hiding;
+          e.phaseAt = time + (e.hiding ? 1200 : 2500);
+          e.setTint(e.hiding ? 0x666666 : 0xffc800);
+        }
+        e.setVelocityX(!e.hiding && dist < 350 ? dir * 60 : 0);
+      } else if (e.kind === 'joe') {
+        e.setFlipX(dx < 0);
+        if (dist < 420 && time > e.nextShot) { e.nextShot = time + 1800; this.enemyShoot(e, dir); }
+      } else if (e.kind === 'boss') {
+        if (e.body.blocked.down) {
+          e.setVelocityX(dist > 80 && dist < 700 ? dir * 50 : 0);
+          if (time > e.nextJump && dist < 600) { e.nextJump = time + 2200; e.setVelocity(dir * 240, -480); }
+        }
+      }
+    });
+  }
+
+  drawHud(time) {
+    const p = this.player, h = this.hero, g = this.hud;
+    g.clear();
+    g.fillStyle(0x000000, 0.6).fillRect(10, 10, 204, 18);
+    g.fillStyle(0x44dd66).fillRect(12, 12, 200 * p.hp / h.hp, 14);
+    const cdFrac = Math.min(1, 1 - Math.max(0, p.abilityReady - time) / h.cd);
+    g.fillStyle(0x000000, 0.6).fillRect(10, 32, 204, 12);
+    g.fillStyle(cdFrac >= 1 ? 0x66ddff : 0x557799).fillRect(12, 34, 200 * cdFrac, 8);
+    if (this.boss && this.boss.active && p.x > 3000) {
+      this.bossLabel.setVisible(true);
+      g.fillStyle(0x000000, 0.6).fillRect(W - 214, 28, 204, 14);
+      g.fillStyle(0xdd5533).fillRect(W - 212, 30, 200 * this.boss.hp / this.boss.maxHp, 10);
+    } else this.bossLabel.setVisible(false);
+  }
+}
+
+new Phaser.Game({
+  type: Phaser.AUTO, width: W, height: H, parent: document.body,
+  physics: { default: 'arcade', arcade: { gravity: { y: 900 }, debug: false } },
+  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+  scene: [Select, Game]
+});
+</script>
+</body>
+</html>
